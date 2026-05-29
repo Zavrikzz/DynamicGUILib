@@ -1,0 +1,13 @@
+{
+  "itemGroup.dynamicguilib": "Example Mod Tab",
+  "block.dynamicguilib.example_block": "Example Block",
+  "item.dynamicguilib.example_item": "Example Item",
+
+  "dynamicguilib.configuration.title": "DynamicGUILib Configs",
+  "dynamicguilib.configuration.section.dynamicguilib.common.toml": "DynamicGUILib Configs",
+  "dynamicguilib.configuration.section.dynamicguilib.common.toml.title": "DynamicGUILib Configs",
+  "dynamicguilib.configuration.items": "Item List",
+  "dynamicguilib.configuration.logDirtBlock": "Log Dirt Block",
+  "dynamicguilib.configuration.magicNumberIntroduction": "Magic Number Text",
+  "dynamicguilib.configuration.magicNumber": "Magic Number"
+}
