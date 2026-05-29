@@ -24,8 +24,6 @@ public class DynamicUIScreen extends Screen {
         super.init();
         clearWidgets();
         this.renderCommands.clear();
-        
-        // Запускаем парсинг скрипта, который наполнит renderCommands и добавит кнопки
         DynamicGUILib.runScript(this.scriptLines, this.renderCommands, this);
     }
 
@@ -34,14 +32,17 @@ public class DynamicUIScreen extends Screen {
                 .bounds(x, y, w, h).build());
     }
 
+    // БЕЗОПАСНЫЙ метод для чекбокса
     public void addVanillaCheckbox(int x, int y, String text, String varName) {
-        boolean active = VARIABLES.containsKey(varName) && (Boolean) VARIABLES.get(varName);
+        Object val = VARIABLES.get(varName);
+        boolean active = (val instanceof Boolean) && (Boolean) val; 
+        
         Checkbox box = Checkbox.builder(Component.literal(text), this.font)
                 .pos(x, y)
                 .selected(active)
                 .onValueChange((cb, checked) -> {
                     VARIABLES.put(varName, checked);
-                    init(); // Перерисовываем при изменении
+                    // init() здесь оправдан для реактивности
                 }).build();
         addRenderableWidget(box);
     }
@@ -62,7 +63,9 @@ public class DynamicUIScreen extends Screen {
     public void render(GuiGraphics g, int mouseX, int mouseY, float f) {
         renderBackground(g, mouseX, mouseY, f);
         
-        // Отрисовываем все команды из скрипта (fill, text и т.д.)
+        // ВАЖНО: Вызов бесконечного цикла (loop)
+        DynamicGUILib.runLoopCommands(this);
+        
         for (Consumer<GuiGraphics> cmd : this.renderCommands) {
             cmd.accept(g);
         }

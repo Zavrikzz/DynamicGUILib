@@ -13,6 +13,7 @@ import java.util.function.Function;
 public class DynamicGUILib {
 
     public static final Map<String, Function<String[], Consumer<GuiGraphics>>> ComponentRegistry = new HashMap<>();
+    public static List<List<String>> loopBlocks = new ArrayList<>();
 
     public static void register(String name, Function<String[], Consumer<GuiGraphics>> factory) {
         ComponentRegistry.put(name, factory);
@@ -20,65 +21,38 @@ public class DynamicGUILib {
 
     public static void init() {
         ComponentRegistry.clear();
+        loopBlocks.clear();
 
-        // 1. Прямоугольник
         register("rect", (p) -> (g) -> {
             g.fill(evalInt(p[1]), evalInt(p[2]), evalInt(p[1]) + evalInt(p[3]), evalInt(p[2]) + evalInt(p[4]), evalColor(p[5]));
         });
 
-        // 2. Треугольник
         register("tri", (p) -> (g) -> {
             fillTriangle(g, evalInt(p[1]), evalInt(p[2]), evalInt(p[3]), evalInt(p[4]), evalInt(p[5]), evalInt(p[6]), evalColor(p[7]));
         });
 
-        // 3. Текст
         register("text", (p) -> (g) -> {
-            g.drawString(Minecraft.getInstance().font, p[3].replace("_", " "), evalInt(p[1]), evalInt(p[2]), 0xFFFFFF);
+            g.drawString(Minecraft.getInstance().font, evalText(p[3]), evalInt(p[1]), evalInt(p[2]), 0xFFFFFF);
         });
 
-        // 4. Кастомная кнопка
         register("button_custom", (p) -> (g) -> {
             int x = evalInt(p[1]), y = evalInt(p[2]), w = evalInt(p[3]), h = evalInt(p[4]);
             g.fill(x, y, x + w, y + h, evalColor(p[5]));
-            g.drawCenteredString(Minecraft.getInstance().font, p[6].replace("_", " "), x + w / 2, y + (h - 8) / 2, 0xFFFFFF);
+            g.drawCenteredString(Minecraft.getInstance().font, evalText(p[6]), x + w / 2, y + (h - 8) / 2, 0xFFFFFF);
         });
     }
 
-    private static void fillTriangle(GuiGraphics g, int x1, int y1, int x2, int y2, int x3, int y3, int color) {
-        RenderSystem.enableBlend();
-        RenderSystem.defaultBlendFunc();
-        RenderSystem.disableDepthTest();
-        RenderSystem.disableCull();
-        RenderSystem.setShader(GameRenderer::getPositionColorShader);
-        
-        Matrix4f matrix = g.pose().last().pose();
-        BufferBuilder buffer = Tesselator.getInstance().begin(VertexFormat.Mode.TRIANGLES, DefaultVertexFormat.POSITION_COLOR);
-        
-        float a = (color >> 24 & 255) / 255.0F;
-        float r = (color >> 16 & 255) / 255.0F;
-        float gr = (color >> 8 & 255) / 255.0F;
-        float b = (color & 255) / 255.0F;
-
-        buffer.addVertex(matrix, (float)x1, (float)y1, 0.0F).setColor(r, gr, b, a);
-        buffer.addVertex(matrix, (float)x2, (float)y2, 0.0F).setColor(r, gr, b, a);
-        buffer.addVertex(matrix, (float)x3, (float)y3, 0.0F).setColor(r, gr, b, a);
-
-        BufferUploader.drawWithShader(buffer.buildOrThrow());
-        RenderSystem.enableDepthTest();
-        RenderSystem.disableBlend();
-    }
-
-    public static void runScript(List<String> lines, List<Consumer<GuiGraphics>> renderCommands, DynamicUIScreen screen) {
-        init();
+    // ВАЖНО: Этот метод теперь умеет правильно выполнять блоки кода (с IF и условиями)
+    public static void executeBlock(List<String> block) {
         Stack<Boolean> ifConditions = new Stack<>();
         ifConditions.push(true);
-        for (String line : lines) {
+
+        for (String line : block) {
             line = line.trim();
             if (line.isEmpty() || line.startsWith("#")) continue;
-            if (line.equals("}")) { if (ifConditions.size() > 1) ifConditions.pop(); continue; }
-            
-            boolean active = ifConditions.peek();
+
             if (line.startsWith("if ")) {
+                boolean active = ifConditions.peek();
                 if (!active) { ifConditions.push(false); } else {
                     String[] t = line.substring(3).replace("{", "").trim().split("\\s+");
                     int v1 = evalInt(t[0]), v2 = evalInt(t[2]);
@@ -86,37 +60,74 @@ public class DynamicGUILib {
                     ifConditions.push(res);
                 } continue;
             }
-            if (!active) continue;
+            if (line.equals("}")) { if (ifConditions.size() > 1) ifConditions.pop(); continue; }
+            if (!ifConditions.peek()) continue;
+
+            handleAction(line);
+        }
+    }
+
+    public static void runLoopCommands(DynamicUIScreen screen) {
+        for (List<String> block : loopBlocks) {
+            executeBlock(block);
+        }
+    }
+
+    public static void runScript(List<String> lines, List<Consumer<GuiGraphics>> renderCommands, DynamicUIScreen screen) {
+        init();
+        boolean inLoop = false;
+        List<String> currentLoopBlock = new ArrayList<>();
+
+        for (String line : lines) {
+            line = line.trim();
+            if (line.isEmpty() || line.startsWith("#")) continue;
+
+            if (line.equals("loop {")) { inLoop = true; continue; }
             
-            if (line.startsWith("var ")) {
-                String[] p = line.substring(4).split("=");
-                DynamicUIScreen.VARIABLES.put(p[0].trim(), evalMath(p[1].trim()));
-                continue;
+            if (line.equals("}")) { 
+                if (inLoop) { loopBlocks.add(new ArrayList<>(currentLoopBlock)); currentLoopBlock.clear(); inLoop = false; }
+                continue; 
             }
-            
+
+            if (inLoop) { currentLoopBlock.add(line); continue; }
+
             String[] t = line.split("\\s+");
-            if (t[0].equals("button_vanilla")) screen.addVanillaButton(evalInt(t[1]), evalInt(t[2]), evalInt(t[3]), evalInt(t[4]), t[5].replace("_", " "), t[6]);
-            else if (t[0].equals("checkbox_vanilla")) screen.addVanillaCheckbox(evalInt(t[1]), evalInt(t[2]), t[3].replace("_", " "), t[4]);
-            else if (t[0].equals("dropdown_vanilla")) screen.addVanillaDropdown(evalInt(t[1]), evalInt(t[2]), evalInt(t[3]), evalInt(t[4]), t[5], t[6]);
-            else if (ComponentRegistry.containsKey(t[0])) renderCommands.add(ComponentRegistry.get(t[0]).apply(t));
+            if (t[0].equals("button_vanilla")) { screen.addVanillaButton(evalInt(t[1]), evalInt(t[2]), evalInt(t[3]), evalInt(t[4]), t[5].replace("_", " "), t[6]); continue; }
+            if (t[0].equals("checkbox_vanilla")) { screen.addVanillaCheckbox(evalInt(t[1]), evalInt(t[2]), t[3].replace("_", " "), t[4]); continue; }
+            if (t[0].equals("dropdown_vanilla")) { screen.addVanillaDropdown(evalInt(t[1]), evalInt(t[2]), evalInt(t[3]), evalInt(t[4]), t[5], t[6]); continue; }
+            
+            if (ComponentRegistry.containsKey(t[0])) { renderCommands.add(ComponentRegistry.get(t[0]).apply(t)); }
+            else { handleAction(line); }
         }
     }
 
     public static void handleAction(String action) {
-        // Если есть '=', меняем переменную
+        if (action.startsWith("update")) {
+            String subAction = action.replace("update", "").trim();
+            if (subAction.contains("=")) {
+                String[] p = subAction.split("=");
+                DynamicUIScreen.VARIABLES.put(p[0].trim(), evalMath(p[1].trim()));
+            }
+            Minecraft mc = Minecraft.getInstance();
+            if (mc.screen instanceof DynamicUIScreen s) s.init();
+            return;
+        }
+
         if (action.contains("=")) {
             String[] p = action.split("=");
             DynamicUIScreen.VARIABLES.put(p[0].trim(), evalMath(p[1].trim()));
         } else {
-            // Иначе это имя действия из ActionRegistry
             ActionRegistry.execute(action, new HashMap<>());
         }
-        
-        // Обновляем экран
-        Minecraft mc = Minecraft.getInstance();
-        if (mc.screen instanceof DynamicUIScreen s) {
-            s.init(mc, s.width, s.height);
+    }
+
+    // --- Утилиты ---
+    public static String evalText(String text) {
+        String res = text.replace("_", " ");
+        for (String key : DynamicUIScreen.VARIABLES.keySet()) {
+            res = res.replace("{" + key + "}", String.valueOf(DynamicUIScreen.VARIABLES.get(key)));
         }
+        return res;
     }
 
     public static int evalInt(String t) {
@@ -136,5 +147,22 @@ public class DynamicGUILib {
         String[] p = e.split("\\" + o);
         int l = evalInt(p[0]), r = evalInt(p[1]);
         return o.equals("+") ? l + r : o.equals("-") ? l - r : o.equals("*") ? l * r : (r != 0 ? l / r : 0);
+    }
+
+    private static void fillTriangle(GuiGraphics g, int x1, int y1, int x2, int y2, int x3, int y3, int color) {
+        RenderSystem.enableBlend();
+        RenderSystem.defaultBlendFunc();
+        RenderSystem.disableDepthTest();
+        RenderSystem.disableCull();
+        RenderSystem.setShader(GameRenderer::getPositionColorShader);
+        Matrix4f matrix = g.pose().last().pose();
+        BufferBuilder buffer = Tesselator.getInstance().begin(VertexFormat.Mode.TRIANGLES, DefaultVertexFormat.POSITION_COLOR);
+        float a = (color >> 24 & 255) / 255.0F, r = (color >> 16 & 255) / 255.0F, gr = (color >> 8 & 255) / 255.0F, b = (color & 255) / 255.0F;
+        buffer.addVertex(matrix, (float)x1, (float)y1, 0.0F).setColor(r, gr, b, a);
+        buffer.addVertex(matrix, (float)x2, (float)y2, 0.0F).setColor(r, gr, b, a);
+        buffer.addVertex(matrix, (float)x3, (float)y3, 0.0F).setColor(r, gr, b, a);
+        BufferUploader.drawWithShader(buffer.buildOrThrow());
+        RenderSystem.enableDepthTest();
+        RenderSystem.disableBlend();
     }
 }
