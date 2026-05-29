@@ -11,7 +11,7 @@ public class UIManager {
     
     public static void openUI(String fileName) {
         File configDir = new File("config/dynamicgui/");
-        File configFile = new File(configDir, fileName + ".txt");
+        File configFile = new File(configDir, fileName + ".gui");
 
         // Если файл не существует, создаем шаблон
         if (!configFile.exists()) {

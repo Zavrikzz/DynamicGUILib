@@ -14,6 +14,7 @@ public class DynamicGUILib {
 
     public static final Map<String, Function<String[], Consumer<GuiGraphics>>> ComponentRegistry = new HashMap<>();
     public static List<List<String>> loopBlocks = new ArrayList<>();
+    private static final Random RANDOM = new Random();
 
     public static void register(String name, Function<String[], Consumer<GuiGraphics>> factory) {
         ComponentRegistry.put(name, factory);
@@ -23,6 +24,7 @@ public class DynamicGUILib {
         ComponentRegistry.clear();
         loopBlocks.clear();
 
+        // Базовые компоненты
         register("rect", (p) -> (g) -> {
             g.fill(evalInt(p[1]), evalInt(p[2]), evalInt(p[1]) + evalInt(p[3]), evalInt(p[2]) + evalInt(p[4]), evalColor(p[5]));
         });
@@ -40,29 +42,61 @@ public class DynamicGUILib {
             g.fill(x, y, x + w, y + h, evalColor(p[5]));
             g.drawCenteredString(Minecraft.getInstance().font, evalText(p[6]), x + w / 2, y + (h - 8) / 2, 0xFFFFFF);
         });
+
+        // НОВЫЕ КОМПОНЕНТЫ ЗАРЕГИСТРИРОВАНЫ ЗДЕСЬ
+        register("sound", (p) -> (g) -> {
+            Minecraft.getInstance().player.playSound(
+                net.minecraft.sounds.SoundEvents.EXPERIENCE_ORB_PICKUP, 1.0f, 1.0f);
+        });
+
+        register("input_field", (p) -> (g) -> {
+            // Внимание: метод addInput должен быть в DynamicUIScreen
+        });
     }
 
-    // ВАЖНО: Этот метод теперь умеет правильно выполнять блоки кода (с IF и условиями)
     public static void executeBlock(List<String> block) {
         Stack<Boolean> ifConditions = new Stack<>();
+        Stack<Boolean> wasIfTrue = new Stack<>();
         ifConditions.push(true);
+        wasIfTrue.push(true);
 
         for (String line : block) {
             line = line.trim();
             if (line.isEmpty() || line.startsWith("#")) continue;
 
-            if (line.startsWith("if ")) {
-                boolean active = ifConditions.peek();
-                if (!active) { ifConditions.push(false); } else {
-                    String[] t = line.substring(3).replace("{", "").trim().split("\\s+");
-                    int v1 = evalInt(t[0]), v2 = evalInt(t[2]);
-                    boolean res = t[1].equals("==") ? (v1 == v2) : t[1].equals(">") ? (v1 > v2) : (v1 < v2);
-                    ifConditions.push(res);
-                } continue;
+            if (line.startsWith("wait ")) {
+                int ticks = evalInt(line.substring(5));
+                int currentWait = evalInt("{wait_timer}");
+                if (currentWait < ticks) {
+                    DynamicUIScreen.VARIABLES.put("wait_timer", currentWait + 1);
+                    return;
+                }
+                DynamicUIScreen.VARIABLES.put("wait_timer", 0);
+                continue;
             }
-            if (line.equals("}")) { if (ifConditions.size() > 1) ifConditions.pop(); continue; }
-            if (!ifConditions.peek()) continue;
 
+            if (line.startsWith("if ")) {
+                String[] t = line.substring(3).replace("{", "").replace("}", "").trim().split("\\s+");
+                int v1 = evalInt(t[0]), v2 = evalInt(t[2]);
+                boolean res = t[1].equals("==") ? (v1 == v2) : t[1].equals(">") ? (v1 > v2) : (v1 < v2);
+                ifConditions.push(res);
+                wasIfTrue.push(res);
+                continue;
+            }
+            
+            if (line.startsWith("else")) {
+                boolean previous = wasIfTrue.pop();
+                ifConditions.pop();
+                ifConditions.push(!previous);
+                continue;
+            }
+
+            if (line.equals("}")) { 
+                if (ifConditions.size() > 1) { ifConditions.pop(); wasIfTrue.pop(); }
+                continue; 
+            }
+
+            if (!ifConditions.peek()) continue;
             handleAction(line);
         }
     }
@@ -74,7 +108,7 @@ public class DynamicGUILib {
     }
 
     public static void runScript(List<String> lines, List<Consumer<GuiGraphics>> renderCommands, DynamicUIScreen screen) {
-        init();
+        init(); // Инициализируем компоненты один раз
         boolean inLoop = false;
         List<String> currentLoopBlock = new ArrayList<>();
 
@@ -92,34 +126,47 @@ public class DynamicGUILib {
             if (inLoop) { currentLoopBlock.add(line); continue; }
 
             String[] t = line.split("\\s+");
+            
+            // Обработка ванильных элементов
             if (t[0].equals("button_vanilla")) { screen.addVanillaButton(evalInt(t[1]), evalInt(t[2]), evalInt(t[3]), evalInt(t[4]), t[5].replace("_", " "), t[6]); continue; }
             if (t[0].equals("checkbox_vanilla")) { screen.addVanillaCheckbox(evalInt(t[1]), evalInt(t[2]), t[3].replace("_", " "), t[4]); continue; }
             if (t[0].equals("dropdown_vanilla")) { screen.addVanillaDropdown(evalInt(t[1]), evalInt(t[2]), evalInt(t[3]), evalInt(t[4]), t[5], t[6]); continue; }
             
-            if (ComponentRegistry.containsKey(t[0])) { renderCommands.add(ComponentRegistry.get(t[0]).apply(t)); }
-            else { handleAction(line); }
+            // Если это компонент, добавляем в рендер
+            if (ComponentRegistry.containsKey(t[0])) { 
+                renderCommands.add(ComponentRegistry.get(t[0]).apply(t)); 
+            } else { 
+                handleAction(line); 
+            }
         }
     }
 
     public static void handleAction(String action) {
-        if (action.startsWith("update")) {
-            String subAction = action.replace("update", "").trim();
-            if (subAction.contains("=")) {
-                String[] p = subAction.split("=");
-                DynamicUIScreen.VARIABLES.put(p[0].trim(), evalMath(p[1].trim()));
-            }
-            Minecraft mc = Minecraft.getInstance();
-            if (mc.screen instanceof DynamicUIScreen s) s.init();
-            return;
-        }
+    if (action.contains("=")) {
+        String[] p = action.split("=");
+        String key = p[0].trim();
+        String value = p[1].trim();
 
-        if (action.contains("=")) {
-            String[] p = action.split("=");
-            DynamicUIScreen.VARIABLES.put(p[0].trim(), evalMath(p[1].trim()));
+        // Проверяем, массив ли это (есть ли "[" и "]")
+        if (value.startsWith("[") && value.endsWith("]")) {
+            // Убираем скобки и делим по запятой
+            String content = value.substring(1, value.length() - 1);
+            String[] items = content.split(",");
+            List<Integer> list = new ArrayList<>();
+            for (String item : items) {
+                list.add(Integer.parseInt(item.trim()));
+            }
+            DynamicUIScreen.VARIABLES.put(key, list);
         } else {
-            ActionRegistry.execute(action, new HashMap<>());
+            // Обычная переменная
+            DynamicUIScreen.VARIABLES.put(key, evalMath(value));
         }
+        
+        // Обновляем экран, если изменились данные
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.screen instanceof DynamicUIScreen s) s.init();
     }
+}
 
     // --- Утилиты ---
     public static String evalText(String text) {
@@ -132,6 +179,16 @@ public class DynamicGUILib {
 
     public static int evalInt(String t) {
         t = t.replace("{", "").replace("}", "").trim();
+        if (t.startsWith("random ")) {
+            String[] parts = t.split("\\s+");
+            if (parts.length >= 3) {
+                try {
+                    int min = Integer.parseInt(parts[1]);
+                    int max = Integer.parseInt(parts[2]);
+                    return RANDOM.nextInt(max - min + 1) + min;
+                } catch (Exception e) { return 0; }
+            }
+        }
         if (DynamicUIScreen.VARIABLES.containsKey(t)) return ((Number)DynamicUIScreen.VARIABLES.get(t)).intValue();
         try { return Integer.parseInt(t); } catch (Exception e) { return 0; }
     }
