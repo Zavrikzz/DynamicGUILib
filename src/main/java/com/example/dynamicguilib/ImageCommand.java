@@ -16,7 +16,6 @@ public class ImageCommand implements UICommand {
 
     @Override
     public void execute(GuiGraphics graphics) {
-        // Отрисовка текстуры размером 16x16 пикселей
         graphics.blit(this.texture, this.x, this.y, 0.0F, 0.0F, 16, 16, 16, 16);
     }
 }

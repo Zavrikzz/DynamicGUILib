@@ -24,6 +24,8 @@ public class DynamicUIScreen extends Screen {
         super.init();
         clearWidgets();
         this.renderCommands.clear();
+        // Очищаем объекты перед инициализацией скрипта
+        DynamicGUILib.GRAPHIC_OBJECTS.clear();
         DynamicGUILib.runScript(this.scriptLines, this.renderCommands, this);
     }
 
@@ -32,7 +34,6 @@ public class DynamicUIScreen extends Screen {
                 .bounds(x, y, w, h).build());
     }
 
-    // БЕЗОПАСНЫЙ метод для чекбокса
     public void addVanillaCheckbox(int x, int y, String text, String varName) {
         Object val = VARIABLES.get(varName);
         boolean active = (val instanceof Boolean) && (Boolean) val; 
@@ -42,7 +43,6 @@ public class DynamicUIScreen extends Screen {
                 .selected(active)
                 .onValueChange((cb, checked) -> {
                     VARIABLES.put(varName, checked);
-                    // init() здесь оправдан для реактивности
                 }).build();
         addRenderableWidget(box);
     }
@@ -63,18 +63,39 @@ public class DynamicUIScreen extends Screen {
     public void render(GuiGraphics g, int mouseX, int mouseY, float f) {
         renderBackground(g, mouseX, mouseY, f);
         
-        // ВАЖНО: Вызов бесконечного цикла (loop)
+        // 1. Логика цикла (обновление переменных)
         DynamicGUILib.runLoopCommands(this);
         
+        // 2. Обновление координат графических объектов
+        DynamicGUILib.updateGraphicObjects();
+        
+        // 3. Рисуем обычные компоненты
         for (Consumer<GuiGraphics> cmd : this.renderCommands) {
             cmd.accept(g);
         }
         
+        // 4. Рисуем сложные графические объекты
+        for (Object obj : DynamicGUILib.GRAPHIC_OBJECTS.values()) {
+            if (obj instanceof DynamicGUILib.GraphicObject gObj) {
+                RenderUtils.renderGraphicObject(g, gObj);
+            }
+        }
+        
+        // 5. Рисуем кнопки и виджеты
         super.render(g, mouseX, mouseY, f);
     }
 
     @Override
     public void renderBackground(GuiGraphics g, int mouseX, int mouseY, float f) {
         g.fillGradient(0, 0, this.width, this.height, -1072689136, -804253680);
+    }
+
+    @Override
+    public void removed() {
+        super.removed();
+        // Чистим память при закрытии экрана
+        DynamicGUILib.GRAPHIC_OBJECTS.clear();
+        VARIABLES.clear();
+        DynamicGUILib.loopBlocks.clear();
     }
 }
